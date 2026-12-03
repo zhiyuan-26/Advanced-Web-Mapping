@@ -1,6 +1,11 @@
 from django.contrib.gis.db import models
 
-class Incident(models.Model): 
+from . import severity as escalation
+
+class Incident(models.Model):
+    """
+    A crowdsourced hazard report, stored as a PostGIS point.
+    """
     SEVERITY_CHOICES = [
         ("low", "Low"),
         ("medium", "Medium"),
@@ -11,12 +16,25 @@ class Incident(models.Model):
     title = models.CharField(max_length=120)
     category = models.CharField(max_length=50)
     description = models.TextField(blank=True, null=True)
-    severity = models.CharField(max_length=10, choices=SEVERITY_CHOICES, default="medium")
+    reported_severity = models.CharField( # What the reporter chose; never changed by upvotes
+        max_length=10,
+        choices=SEVERITY_CHOICES,
+        default="medium",
+        help_text="Severity chosen by the person who reported the incident."
+    )
+    # Derived in save(): the more severe of reported_severity and the level reached through community upvotes
+    severity = models.CharField(
+        max_length=10,
+        choices=SEVERITY_CHOICES,
+        default="medium",
+        editable=False,
+        help_text="Effective severity after community upvote escalation."
+    )
     status = models.CharField(max_length=10, default="open")
     upvotes = models.PositiveIntegerField(default=0)
     image = models.ImageField(upload_to="incidents/", blank=True, null=True)
 
-    # PostGIS Spatial Geometries
+    # PostGIS Spatial Geometries (PointField gets a GiST spatial index by default)
     location = models.PointField(srid=4326)
     latitude = models.FloatField(null=True, blank=True)
     longitude = models.FloatField(null=True, blank=True)
@@ -29,10 +47,38 @@ class Incident(models.Model):
     def __str__(self):
         return f"{self.title} ({self.category})"
 
+    @property
+    def is_escalated(self):
+        """
+        True when community upvotes raised the severity above the reported level
+        """
+        return self.severity != self.reported_severity
+
+    def compute_severity(self):
+        return escalation.effective_severity(
+            self.reported_severity,
+            self.upvotes
+        )
+
+    def next_escalation(self):
+        return escalation.next_escalation(
+            self.severity,
+            self.upvotes
+        )
+
+    def save(self, *args, **kwargs):
+        """
+        Keep the derived severity in sync whenever upvotes for the reported level change.
+        """
+        self.severity = self.compute_severity()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            kwargs["update_fields"] = {*update_fields, "severity"}
+        super().save(*args, **kwargs)
+
 class MunicipalBoundary(models.Model):
     name = models.CharField(max_length=100)
     mpoly = models.MultiPolygonField(srid=4326)
 
     def __str__(self):
         return self.name
-
