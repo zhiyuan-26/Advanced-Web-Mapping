@@ -1,7 +1,6 @@
 from rest_framework import serializers
-from rest_framework_gis.serializers import GeoFeatureModelSerializer
-from django.contrib.gis.geos import Point
-from .models import Incident, MunicipalBoundary
+from django.contrib.gis.geos import Point, Polygon
+from .models import Incident
 
 class IncidentListSerializer(serializers.ModelSerializer):
     """Serializer for incident list and detail endpoints."""
@@ -9,14 +8,21 @@ class IncidentListSerializer(serializers.ModelSerializer):
     latitude = serializers.ReadOnlyField()
     longitude = serializers.ReadOnlyField()
     distance_km = serializers.SerializerMethodField()
+    escalated = serializers.BooleanField(source='is_escalated', read_only=True)
+    next_escalation = serializers.SerializerMethodField()
 
     class Meta:
         model = Incident
         fields = [
             'id', 'title', 'category', 'description',
-            'severity', 'status', 'upvotes', 'latitude',
+            'severity', 'reported_severity', 'escalated', 'next_escalation',
+            'status', 'upvotes', 'latitude',
             'longitude', 'distance_km', 'created_at'
         ]
+
+    def get_next_escalation(self, obj):
+        """Next severity upvotes can raise this incident to, and the votes still needed."""
+        return obj.next_escalation()
 
     def get_distance_km(self, obj):
         if hasattr(obj, 'distance') and obj.distance:
@@ -24,9 +30,16 @@ class IncidentListSerializer(serializers.ModelSerializer):
         return 0.0
 
 class IncidentCreateSerializer(serializers.ModelSerializer):
-    """"Serializer for creating an incident from lat/lng fields."""
+    """Serializer for creating an incident from lat/lng fields.
+
+    The submitted ``severity`` is stored as ``reported_severity``; the model
+    derives the effective severity from it and the community upvotes.
+    """
     latitude = serializers.FloatField(write_only=True)
     longitude = serializers.FloatField(write_only=True)
+    severity = serializers.ChoiceField(
+        choices=Incident.SEVERITY_CHOICES, source='reported_severity', default='medium'
+    )
 
     class Meta:
         model = Incident
@@ -75,3 +88,24 @@ class DistanceSerializer(serializers.Serializer):
         if not -180 <= value <= 180:
             raise serializers.ValidationError("Longitude must be between -180 and 180")
         return value
+
+
+class ClusterQuerySerializer(serializers.Serializer):
+    """Query parameters for /api/incidents/clusters/: the map's zoom and viewport."""
+
+    zoom = serializers.IntegerField(min_value=0, max_value=22)
+    bbox = serializers.CharField(help_text="minLng,minLat,maxLng,maxLat")
+
+    def validate_bbox(self, value):
+        """Parse the viewport into a WGS84 Polygon, clamped to valid coordinates."""
+        try:
+            min_lng, min_lat, max_lng, max_lat = (float(part) for part in value.split(','))
+        except ValueError:
+            raise serializers.ValidationError("Expected four numbers: minLng,minLat,maxLng,maxLat")
+        min_lng, max_lng = max(min_lng, -180.0), min(max_lng, 180.0)
+        min_lat, max_lat = max(min_lat, -90.0), min(max_lat, 90.0)
+        if min_lng >= max_lng or min_lat >= max_lat:
+            raise serializers.ValidationError("Bounding box minimums must be below its maximums")
+        bbox = Polygon.from_bbox((min_lng, min_lat, max_lng, max_lat))
+        bbox.srid = 4326
+        return bbox

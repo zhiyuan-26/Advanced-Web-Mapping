@@ -7,9 +7,10 @@ class MapViewTests(TestCase):
 
     def test_map_view_loads(self):
         """Test that the map page loads successfully"""
-        response = self.client.get('/map/')
+        response = self.client.get('/')
         self.assertEqual(response.status_code, 200)
-        self.assertIn('Leaflet', response.content.decode())
+        self.assertIn('leaflet', response.content.decode())
+        self.assertIn('js/map.js', response.content.decode())
 
     def test_static_files_served(self):
         """Test that static files are accessible"""

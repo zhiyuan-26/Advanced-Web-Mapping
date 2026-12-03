@@ -170,6 +170,14 @@ CORS_ALLOW_CREDENTIALS = True
 # Ensure DEBUG is True during development for automatic static file serving
 DEBUG = os.getenv('DJANGO_DEBUG', 'True') == 'True'
 
+# Community upvotes needed to escalate an incident to each severity level.
+# An incident's severity is the higher of its reported level and this escalation.
+SEVERITY_UPVOTE_THRESHOLDS = {
+    'medium': 3,
+    'high': 6,
+    'critical': 10,
+}
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 

@@ -12,6 +12,12 @@ class Command(BaseCommand):
             action='store_true',
             help='Clear existing incidents and boundaries before loading',
         )
+        parser.add_argument(
+            '--count',
+            type=int,
+            default=100,
+            help='Number of incidents to generate (use thousands to see clustering at work)',
+        )
 
     def handle(self, *args, **options):
         if options['clear']:
@@ -70,26 +76,29 @@ class Command(BaseCommand):
         ]
 
         incidents = []
-        for i in range(100):
+        for i in range(options['count']):
             region_name, base_lat, base_lng = random.choice(irish_regions)
             lat = base_lat + random.uniform(-0.08, 0.08)
             lng = base_lng + random.uniform(-0.1, 0.1)
 
             category = random.choice(categories)
-            severity = random.choice(severities)
 
-            incidents.append(Incident(
+            incident = Incident(
                 title=f"{category} near {region_name} Site #{i+1}",
                 category=category,
                 description=f"Crowdsourced safety report in {region_name}.",
-                severity=severity,
+                reported_severity=random.choice(severities),
                 status='open',
-                upvotes=random.randint(0, 25),
+                # Most reports get a few votes; a handful get enough to escalate.
+                upvotes=min(int(random.expovariate(1 / 4)), 30),
                 latitude=lat,
                 longitude=lng,
                 location=Point(lng, lat, srid=4326),
-            ))
+            )
+            # bulk_create() skips save(), so derive the escalated severity here.
+            incident.severity = incident.compute_severity()
+            incidents.append(incident)
 
-        Incident.objects.bulk_create(incidents)
+        Incident.objects.bulk_create(incidents, batch_size=1000)
 
-        self.stdout.write(self.style.SUCCESS("Successfully seeded 100 incident records into PostGIS."))
+        self.stdout.write(self.style.SUCCESS(f"Successfully seeded {len(incidents)} incident records into PostGIS."))

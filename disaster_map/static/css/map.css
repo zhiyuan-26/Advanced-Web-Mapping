@@ -1,0 +1,57 @@
+/* Styles for the dashboard map: PostGIS clusters, incident popups, escalation legend. */
+
+/* Cluster bubble; --sev-color is the colour of its most severe incident. */
+.cluster-bubble {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--sev-color) 85%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--sev-color) 35%, transparent);
+    color: #fff;
+    font-weight: 700;
+    font-size: 0.85rem;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    cursor: pointer;
+    transition: transform 0.15s ease;
+}
+
+.cluster-bubble:hover {
+    transform: scale(1.1);
+}
+
+.incident-popup {
+    min-width: 200px;
+}
+
+.escalated-note {
+    margin: 4px 0;
+    padding: 2px 6px;
+    border-left: 3px solid #dc3545;
+    background: #fdecea;
+    font-size: 0.8rem;
+}
+
+.escalation-progress {
+    height: 6px;
+    margin-top: 2px;
+}
+
+.proximity-list li {
+    cursor: pointer;
+    color: #0d6efd;
+    margin-bottom: 4px;
+}
+
+.severity-dot {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 50%;
+}
+
+.sev-low { background: #28a745; }
+.sev-medium { background: #ffc107; }
+.sev-high { background: #fd7e14; }
+.sev-critical { background: #dc3545; }

@@ -1,10 +1,13 @@
 # dashboard/views.py
 from django.db.models import Avg, Count, Max, Min, Sum
 from django.shortcuts import render
+from django.views.decorators.csrf import ensure_csrf_cookie
 
 from incidents_api.models import Incident
+from incidents_api.severity import upvote_thresholds
 
 
+@ensure_csrf_cookie  # map.js sends this cookie back as X-CSRFToken on POSTs
 def index(request):
     """Main dashboard view"""
     context = {
@@ -13,6 +16,7 @@ def index(request):
         'critical_hazards': Incident.objects.filter(severity='critical', status='open').count(),
         'categories': Incident.objects.values_list('category', flat=True).distinct().order_by('category'),
         'severities': [choice[0] for choice in Incident.SEVERITY_CHOICES],
+        'escalation_thresholds': upvote_thresholds(),
     }
     return render(request, 'dashboard/index.html', context)
 
