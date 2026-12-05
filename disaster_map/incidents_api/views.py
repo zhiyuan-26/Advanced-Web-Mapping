@@ -1,19 +1,39 @@
 import json
+
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-from rest_framework import generics, status
+from rest_framework import status
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
 from django.contrib.gis.db.models.functions import Distance
-from django.db.models import Q
-
-
-from rest_framework.pagination import PageNumberPagination
-from rest_framework.filters import SearchFilter, OrderingFilter
-from django_filters.rest_framework import DjangoFilterBackend
+from django.db import transaction
 
 from .models import Incident, MunicipalBoundary
-from .serializers import IncidentListSerializer, IncidentCreateSerializer, DistanceSerializer
+from .clustering import build_cluster_collection
+from .serializers import (
+    IncidentListSerializer, 
+    IncidentCreateSerializer, 
+    DistanceSerializer,
+    ClusterQuerySerializer
+)
+
+# Session key that stores the ids of incidents this browser has already upvoted
+UPVOTED_SESSION_KEY = 'upvoted_incidents'
+
+def filter_open_incidents(params):
+    """
+    Return open incidents, filtered by category and severity if they are given
+    """
+    incidents = Incident.objects.filter(status='open')
+    category = params.get('category')
+    severity = params.get('severity')
+
+    if category:
+        incidents = incidents.filter(category__iexact=category)
+    if severity:
+        incidents = incidents.filter(severity__iexact=severity)
+
+    return incidents
 
 @api_view(['GET', 'POST'])
 def list_incidents(request):
@@ -21,15 +41,7 @@ def list_incidents(request):
     Return list of incidents
     """
     if request.method == 'GET':
-        incidents = Incident.objects.filter(status='open')
-        category = request.GET.get('category')
-        severity = request.GET.get('severity')
-
-        if category:
-            incidents = incidents.filter(category__iexact=category)
-        if severity:
-            incidents = incidents.filter(severity__iexact=severity)
-
+        incidents = filter_open_incidents(request.GET)
         serializer = IncidentListSerializer(incidents, many=True)
         return Response(serializer.data)
 
@@ -37,8 +49,29 @@ def list_incidents(request):
         serializer = IncidentCreateSerializer(data=request.data)
         if serializer.is_valid():
             incident = serializer.save()
-            return Response(IncidentListSerializer(incident).data, status=status.HTTP_201_CREATED)
+            return Response(
+                IncidentListSerializer(incident).data, 
+                status=status.HTTP_201_CREATED
+            )
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+@api_view(['GET'])
+def incident_clusters(request):
+    """
+    Return incidents in the map viewport, clustered by PostGIS
+    """
+    serializer = ClusterQuerySerializer(data=request.GET)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    data = serializer.validated_data
+
+    # Spatial query: only incidents inside the map viewport
+    incidents = filter_open_incidents(request.GET).filter(
+        location__within=data['bbox']
+    )
+
+    return Response(build_cluster_collection(incidents, data['zoom']))
 
 @api_view(['GET'])
 def list_boundaries(request):
@@ -52,15 +85,15 @@ def list_boundaries(request):
         if bound.mpoly:
             geojson_geom = json.loads(bound.mpoly.geojson)
             features.append({
-                "type": "Feature",
-                "geometry": geojson_geom,
-                "properties": {
-                    "id": bound.id,
-                    "name": bound.name
+                'type': 'Feature',
+                'geometry': geojson_geom,
+                'properties': {
+                    'id': bound.id,
+                    'name': bound.name
                 }
             })
 
-    return Response({"type": "FeatureCollection", "features": features})
+    return Response({'type': 'FeatureCollection', 'features': features})
 
 @api_view(['POST'])
 def nearest_incidents(request):
@@ -78,8 +111,8 @@ def nearest_incidents(request):
         status='open', 
         location__isnull=False
     ).annotate(
-        distance=Distance("location", user_point)
-    ).order_by("distance")[:10]
+        distance=Distance('location', user_point)
+    ).order_by('distance')[:10]
 
     return Response({
         'search_point': {'lat': data['lat'], 'lng': data['lng']},
@@ -117,10 +150,36 @@ def check_hazard_alerts(request):
 
 @api_view(['POST'])
 def upvote_incident(request, incident_id):
+    """
+    Add one upvote; the model raises the severity when a threshold is reached. Each browser session can only upvote an incident once
+    """
+    upvoted = request.session.get(UPVOTED_SESSION_KEY, [])
+    if incident_id in upvoted:
+        return Response(
+            {'error': 'You have already upvoted this incident.'},
+            status=status.HTTP_409_CONFLICT
+        )
+
     try:
-        inc = Incident.objects.get(id=incident_id)
-        inc.upvotes += 1
-        inc.save()
-        return Response({'id': inc.id, 'upvotes': inc.upvotes})
+        # Lock the row until the vote is saved, so two votes at the same time are both counted
+        with transaction.atomic():
+            inc = Incident.objects.select_for_update().get(id=incident_id)
+            previous_severity = inc.severity
+            inc.upvotes += 1
+            inc.save(update_fields=['upvotes']) # save() also updates the severity
     except Incident.DoesNotExist:
-        return Response({"error": "Incident not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({'error': 'Incident not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+    # Remember the vote for this browser session
+    upvoted.append(incident_id)
+    request.session[UPVOTED_SESSION_KEY] = upvoted
+
+    return Response({
+        'id': inc.id, 
+        'upvotes': inc.upvotes,
+        'severity': inc.severity,
+        'reported_severity': inc.reported_severity,
+        'previous_severity': previous_severity,
+        'escalated': inc.severity != previous_severity,
+        'next_escalation': inc.next_escalation()
+    })
