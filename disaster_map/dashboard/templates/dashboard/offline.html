@@ -1,0 +1,22 @@
+<!-- Shown by the service worker when a page is requested with no connection.
+     Doesn't extend base.html: it must work without the Bootstrap/Leaflet CDNs. -->
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f84c21">
+    <title>Offline - Community Safety & Hazard Dashboard</title>
+    <link rel="stylesheet" href="{% static 'css/base.css' %}">
+</head>
+<body class="offline-page">
+    <div class="offline-card">
+        <img src="{% static 'icons/icon-192.png' %}" alt="" width="96" height="96">
+        <h1>You're offline</h1>
+        <p>The hazard map needs a connection to load new incidents.
+           Reconnect and try again.</p>
+        <button type="button" class="brand-bg submit-btn" onclick="window.location.reload()">Try again</button>
+    </div>
+</body>
+</html>

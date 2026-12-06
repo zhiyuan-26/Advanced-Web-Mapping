@@ -9,7 +9,9 @@ from incidents_api.severity import upvote_thresholds
 
 @ensure_csrf_cookie  # map.js sends this cookie back as X-CSRFToken on POSTs
 def index(request):
-    """Main dashboard view"""
+    """
+    Main dashboard view
+    """
     context = {
         'total_incidents': Incident.objects.count(),
         'open_incidents': Incident.objects.filter(status='open').count(),
@@ -21,8 +23,24 @@ def index(request):
     return render(request, 'dashboard/index.html', context)
 
 
+def service_worker(request):
+    """
+    Serve the service worker from the site root (/sw.js)
+    """
+    response = render(request, 'dashboard/sw.js', content_type='application/javascript')
+    response['Cache-control'] = 'no-cache' # browsers should always check for a new version
+    return response
+
+def offline(request):
+    """
+    Fallback page the service worker shows when there is no connection
+    """
+    return render(request, 'dashboard/offline.html')
+
 def analytics(request):
-    """Analytics page with detailed statistics"""
+    """
+    Analytics page with detailed statistics
+    """
 
     # Aggregate incident statistics across all community reports
     incident_agg = Incident.objects.aggregate(
