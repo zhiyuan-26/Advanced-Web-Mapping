@@ -1,116 +1,325 @@
-console.log('map.js loaded');
-
-let incidentsData = [];
-let markers = {};
-let map = null;
-
-let searchMarker = null;
-let radiusCircle = null;
-let proximityLayer = null;
-let heatLayer = null;
+// Community Safety & Hazard Dashboard map
+// Incidents are clustered by PostGIS (/api/incidents/clusters/)
+// Everytime the map is panned or zoomed, it send its viewport (bbox) and zoom level, and draws the clusters and single incidents it gets back
 
 const DUBLIN_COORDS = [53.3498, -6.2603];
 const DEFAULT_ZOOM = 10;
 
-// API endpoint
-const API_URL = '/api/incidents/';
+console.log('Dashboard Incident Map loading...');
 
-// Initialize the map
-async function initMap() {
-    // Initialize Leaflet map centered on Dublin
-    map = L.map('map').setView(DUBLIN_COORDS, DEFAULT_ZOOM);
+// Initialize Leaflet map centered on Dublin
+const map = L.map('map').setView(DUBLIN_COORDS, DEFAULT_ZOOM);
 
-    // Add OpenStreetMap tile layer
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© OpenStreetMap contributors',
-        maxZoom: 19,
-        minZoom: 2
-    }).addTo(map);
+// Add OpenStreetMap tile layer
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19,
+    minZoom: 2
+}).addTo(map);
 
-    proximityLayer = L.layerGroup().addTo(map);
+let incidentsLayer = L.layerGroup().addTo(map);
+let hazardZonesLayer = L.layerGroup().addTo(map);
+let searchMarker = null;
+let radiusCircle = null;
+let heatLayer = null;
 
-    showLoading();
+let currentFilters = {};
+let currentHazardZones = {};
+let incidentMarkers = {}; // incident id -> { marker, inc } for the single incidents on the map
+let popupToReopen = null; // id of the incident whose popup should open after the next reload
+let reloadTimer = null; // waits until the map stops moving before reloading
+let latestRequestId = 0; // used to ignore old responses that arrive late
 
+// Severity colors
+function getSeverityColor(severity) {
+    const colorMap = {
+        low: '#28a745', 
+        medium: '#ffc107', 
+        high: '#fd7e14', 
+        critical: '#dc3545' 
+    };
+    return colorMap[severity] || '#007bff';
+}
+
+// Utility functions
+function showLoading(show) {
+    const loading = document.getElementById('loading');
+    if (loading) loading.style.display = show ? 'block' : 'none';
+}
+
+function capitalize(text) {
+    if (!text) return '';
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// Stops user-typed titles from being run as HTML inside popups
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text || '';
+    return div.innerHTML;
+}
+
+// Django needs the csrftoken cookie sent back as a header on POST requests
+function getCookie(name) {
+    const cookies = document.cookie.split('; ');
+    for (const cookie of cookies) {
+        const [key, value] = cookie.split('=');
+        if (key === name) return decodeURIComponent(value);
+    }
+    return '';
+}
+
+// Small Bootstrap pop-up message in the bottom-right corner
+function showToast(message, color = 'dark') {
+    const container = document.getElementById('toast-container');
+    if (!container) return;
+
+    const toastEl = document.createElement('div');
+    toastEl.className = `toast align-items-center text-bg-${color} border-0`;
+    toastEl.innerHTML = `
+        <div class="d-flex">
+            <div class="toast-body">${message}</div>
+            <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
+        </div>
+    `;
+    container.append(toastEl);
+    toastEl.addEventListener('hidden.bs.toast', () => toastEl.remove());
+    new bootstrap.Toast(toastEl, { delay: 4000 }).show();
+}
+
+// Load clustered incidents for the current map view from the Backend API
+async function loadClusters() {
+    latestRequestId++;
+    const requestId = latestRequestId;
+
+    const params = new URLSearchParams(currentFilters);
+    params.set('zoom', map.getZoom());
+    params.set('bbox', map.getBounds().toBBoxString());
+    const url = `/api/incidents/clusters/?${params}`;
+    console.log('Fetching:', url);
+
+    showLoading(true);
     try {
-        // Fetch cities from API
-        console.log('Fetching from:', API_URL);
-        const response = await fetch(API_URL);
-        console.log('Response status:', response.status);
-        console.log('Response headers:', response.headers);
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+        const data = await res.json();
 
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error('Error response body:', errorText);
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
+        // The map moved again while waiting: a newer request will draw the map instead
+        if (requestId !== latestRequestId) return;
 
-        // Store data in top-level variable
-        const incidentsData = await response.json();
-        console.log('Data received:', incidentsData);
-
-        document.getElementById('cityCount').textContent = incidentsData.length;
-
-        renderIncidentMarkers(incidentsData);
-        renderHeatMap(incidentsData);
-
+        displayClusters(data.features);
+        renderHeatMap(data.features);
+        updateResultsSummary(data.summary);
     } catch (error) {
-        console.error('Failed to load incidents:', error);
-        alert('Failed to load incidents data. Check console for details.');
-    } 
-
-    setupEventListener();
+        console.error(' Error loading clusters:', error);
+    } finally {
+        if (requestId === latestRequestId) showLoading(false);
+    }
 }
 
-function renderIncidentMarkers(incidents) {
-    Object.values(markers).forEach(m => map.removeLayer(m));
-    markers = {};
+// Reload 250ms after the map stops moving, instead of on every small movement
+function scheduleReload() {
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(loadClusters, 250);
+}
 
-    incidents.forEach(inc => {
-        const colorMap = { low: '#28a745', medium: '#ffc107', high: '#fd7e14', critical: '#dc3545' };
-
-        const lat = parseFloat(inc.latitude);
-        const lng = parseFloat(inc.longitude);
-        if (isNaN(lat) || isNaN(lng)) return;
-
-        // Create marker
-        const marker = L.circleMarker([lat, lng], {
-            radius: 7,
-            fillColor: colorMap[inc.severity] || '#007bff',
-            color: '#000',
-            weight: 1,
-            fillOpacity: 0.9
-        }).addTo(map);
-
-        marker.bindPopup(`
-            <div style="min-width: 100px;">
-                <h4 style="margin: 0 0 5px 0;">${inc.title}</h4>
-                <p style="margin:2px 0;"><strong>Category:</strong>${inc.category}</p>
-                <p style="margin:2px 0;"><strong>Severity:</strong><span style="text-transform: capitalize;">${inc.severity}</span></p>
-                <p style="margin:2px 0;"><strong>Upvotes:</strong><span id="upvote-count-${inc.id}">${inc.upvotes}</span></p>
-                <button onclick="upvoteIncident(${inc.id})" style="margin-top: 5px; padding: 4px 8px; cursor: pointer;">👍 Upvote</button>
-            </div>
-        `);
-
-        markers[inc.id] = marker;
+// Display functions
+function displayClusters(features) {
+    // If a popup is open, open it again after redrawing (opening a popup can move the map)
+    Object.values(incidentMarkers).forEach(entry => {
+        if (entry.marker.isPopupOpen() && popupToReopen === null) {
+            popupToReopen = entry.inc.id;
+        }
     });
+
+    incidentsLayer.clearLayers();
+    incidentMarkers = {};
+
+    features.forEach(feature => {
+        const lng = feature.geometry.coordinates[0];
+        const lat = feature.geometry.coordinates[1];
+        const props = feature.properties;
+
+        if (props.cluster) {
+            incidentsLayer.addLayer(createClusterMarker(lat, lng, props));
+        } else {
+            incidentsLayer.addLayer(createIncidentMarker(lat, lng, props));
+        }
+    });
+
+    if (popupToReopen !== null && incidentMarkers[popupToReopen]) {
+        incidentMarkers[popupToReopen].marker.openPopup();
+    }
+    popupToReopen = null;
+
+    console.log(` Displayed ${features.length} clusters and incidents`);
 }
 
+// Circle with the number of incidents, coloured by the worst severity inside it
+function createClusterMarker(lat, lng, cluster) {
+    // Bigger clusters get bigger circles, but not too big
+    const size = Math.round(30 + Math.min(30, Math.log2(cluster.count) * 5));
 
-function renderHeatMap(incidents) {
+    const icon = L.divIcon({
+        className: '',
+        html: `<div class="cluster-bubble" style="--sev-color: ${getSeverityColor(cluster.max_severity)}; width: ${size}px; height: ${size}px;">${cluster.count}</div>`,
+        iconSize: [size, size]
+    });
+
+    const marker = L.marker([lat, lng], { icon: icon });
+
+    marker.bindTooltip(`
+        <strong>${cluster.count} incidents</strong><br>
+        Most severe: ${capitalize(cluster.max_severity)}<br>
+        ${cluster.critical_count} critical, ${cluster.total_upvotes} upvotes
+    `, { direction: 'top' });
+
+    marker.on('click', () => zoomToCluster(cluster.bbox));
+    return marker;
+}
+
+// Zoom in until the cluster splits apart
+function zoomToCluster(bbox) {
+    const bounds = L.latLngBounds([bbox[1], bbox[0]], [bbox[3], bbox[2]]);
+    const targetZoom = map.getBoundsZoom(bounds.pad(0.2));
+
+    if (targetZoom <= map.getZoom()) {
+        // All points are almost on top of each other: just zoom in 2 levels
+        map.setView(bounds.getCenter(), map.getZoom() + 2);
+    } else {
+        map.fitBounds(bounds, { padding: [40, 40] });
+    }
+}
+
+function createIncidentMarker(lat, lng, inc) {
+    const marker = L.circleMarker([lat, lng], {
+        radius: 8,
+        fillColor: getSeverityColor(inc.severity),
+        color: '#000000',
+        weight: inc.escalated ? 3 : 1, // thicker border when the community escalated it
+        fillOpacity: 0.9,
+        bubblingMouseEvents: false // clicking a marker should not start a proximity search
+    });
+
+    marker.bindPopup(createPopupHtml(inc));
+    incidentMarkers[inc.id] = { marker: marker, inc: inc };
+    return marker;
+}
+
+function createPopupHtml(inc) {
+    let escalatedNote = '';
+    if (inc.escalated) {
+        escalatedNote = `<div class="escalated-note">⬆ Escalated by the community from ${capitalize(inc.reported_severity)}</div>`;
+    }
+
+    // Progress bar towards the next severity level
+    let progress = '<p class="small text-muted mb-0">Maximum severity reached.</p>';
+    const next = inc.next_escalation;
+    if (next) {
+        const percent = Math.min(100, Math.round(inc.upvotes / next.threshold * 100));
+        progress = `
+            <p class="small mb-0">${next.upvotes_needed} more upvote(s) to escalate to <strong>${capitalize(next.severity)}</strong></p>
+            <div class="progress escalation-progress">
+                <div class="progress-bar" style="width: ${percent}%; background: ${getSeverityColor(next.severity)};"></div>
+            </div>
+        `;
+    }
+
+    return `
+        <div class="incident-popup">
+            <h6 style="margin: 0 0 5px 0;">${escapeHtml(inc.title)}</h6>
+            <p style="margin:2px 0;"><strong>Category:</strong> ${escapeHtml(inc.category)}</p>
+            <p style="margin:2px 0;"><strong>Severity:</strong>
+                <span class="badge" style="background: ${getSeverityColor(inc.severity)};">${capitalize(inc.severity)}</span>
+            </p>
+            ${escalatedNote}
+            <p style="margin:2px 0;"><strong>Upvotes:</strong> ${inc.upvotes}</p>
+            ${progress}
+            <button onclick="upvoteIncident(${inc.id})" class="btn btn-sm btn-outline-danger mt-2">👍 Upvote</button>
+        </div>
+    `;
+}
+
+// Render Heatmap Layer (from the clusters: each cluster counts as many points as it holds)
+function renderHeatMap(features) {
     if (heatLayer) map.removeLayer(heatLayer);
+    heatLayer = null;
 
-    const heatData = incidents.map(inc => [inc.latitude, inc.longitude, 1]);
-    heatLayer = L.heatLayer(heatData, { radius: 25, blur: 15, maxZoom: 10}).addTo(map);
+    const showHeatmap = document.getElementById('show-heatmap')?.checked;
+    if (!showHeatmap || features.length === 0) return;
+
+    let maxCount = 1;
+    const heatData = features.map(feature => {
+        const lng = feature.geometry.coordinates[0];
+        const lat = feature.geometry.coordinates[1];
+        const count = feature.properties.cluster ? feature.properties.count : 1;
+        if (count > maxCount) maxCount = count;
+        return [lat, lng, count];
+    });
+
+    heatLayer = L.heatLayer(heatData, { radius: 25, blur: 15, max: maxCount}).addTo(map);
 }
 
+// Load municipal boundaries / hazard zones (polygons)
+async function loadHazardZones() {
+    try {
+        const res = await fetch('/api/incidents/boundaries/');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const data = await res.json();
+        currentHazardZones = data.features || [];
+        renderHazardZones(currentHazardZones);
+    } catch (error) {
+        console.warn('Could not load hazard zones:', error);
+    }
+}
+
+// Render hazard risk polygons on map
+function renderHazardZones(zones) {
+    hazardZonesLayer.clearLayers();
+
+    const showZones = document.getElementById('show-hazard-zones')?.checked;
+    if (!showZones || !zones || zones.length === 0) return;
+
+    const geoJsonLayer = L.geoJSON({ type: 'FeatureCollection', features: zones }, {
+        style: function() {
+            return {
+                color: '#ff0000',   
+                weight: 4,             
+                opacity: 1.0,          
+                fillColor: '#ff0000',  
+                fillOpacity: 0.3
+            };
+        },
+        onEachFeature: (feature, layer) => {
+            layer.bindPopup(`
+                <div style="min-width: 160px;">
+                    <h6 class="text-danger fw-bold mb-1">⚠️ Hazard Risk Zone</h6>
+                    <strong>${escapeHtml(feature.properties?.name || 'Active Risk Area')}</strong>
+                </div>
+            `);
+        }
+    });
+
+    hazardZonesLayer.addLayer(geoJsonLayer);
+    console.log("Hazard polygons successfully rendered to Leaflet layer.");
+}
+
+// Spatial radius alert query
 async function runSpatialAlertCheck(lat, lng) {
-    const radiusKm = 1.0;
+    const radiusInput = document.getElementById('radius-input');
+    let radiusKm = radiusInput ? parseFloat(radiusInput.value) : 1;
+    if (!Number.isFinite(radiusKm) || radiusKm <= 0) radiusKm = 1.0;
+
     clearProximityResults();
 
     try {
         const res = await fetch('/api/incidents/alerts/', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 
+                'Content-Type': 'application/json',
+                'X-CSRFToken': getCookie('csrftoken')
+            },
             body: JSON.stringify({ lat, lng, radius_km: radiusKm })
         });
 
@@ -118,43 +327,88 @@ async function runSpatialAlertCheck(lat, lng) {
         const data = await res.json();
 
         searchMarker = L.marker([lat, lng]).addTo(map).bindPopup("Your Search Location").openPopup();
-        radiusCircle = L.circle([lat, lng], { radius: radiusKm * 10000, color: '#dc3545', fillOpacity: 0.1 }).addTo(map);
+        radiusCircle = L.circle([lat, lng], {
+            radius: radiusKm * 1000, 
+            color: '#dc3545', 
+            fillColor: '#dc3545', 
+            fillOpacity: 0.1 
+        }).addTo(map);
+
+        map.fitBounds(radiusCircle.getBounds(), { padding: [30, 30], animate: true });
 
         const results = document.getElementById('proximity-results');
-        if (results) {
-            results.innerHTML = `<strong>${data.total_alerts || 0} Active Hazard Alerts nearby:</strong>`;
+        const alerts = data.incidents || [];
+        results.innerHTML = `<h6>Found <strong>${alerts.length}</strong> active hazards within ${radiusKm} km:</h6>`;
 
-            const list = document.createElement('ol');
-            data.incidents.forEach(inc => {
-                const item = document.createElement('li');
-                item.textContent = `${inc.title} (${inc.severity}) - ${inc.distance_km} km away`;
-
-                const targetLat = inc.latitude ?? inc.coordinates?.lat;
-                const targetLng = inc.longitude ?? inc.coordinates?.lng;
-                
-                item.onclick = () => {
-                    if (targetLat && targetLng) {
-                        map.setView([targetLat, targetLng], 12, { animate: true });
-                        if (markers[inc.id]) markers[inc.id].openPopup();
-                    }
-                };
-                list.append(item);
-            });
-            results.append(list);
+        if (alerts.length === 0) {
+            results.innerHTML += `<p class="text-muted">No active hazards detected in this radius zone.</p>`;
+            return;
         }
-    } catch (err) {
-        console.error('Alert query error:', err);
+
+        const list = document.createElement('ol');
+        list.className = "mb-0 proximity-list";
+
+        alerts.forEach(inc => {
+            const item = document.createElement('li');
+            item.textContent = `${inc.title} (${inc.severity}) - ${inc.distance_km} km away`;
+
+            // Zoom in far enough that clustering stops, then open this incident's popup
+            item.onclick = () => {
+                popupToReopen = inc.id;
+                map.setView([inc.latitude, inc.longitude], 16);
+            };
+            list.append(item);
+        });
+        results.append(list);
+    } catch (error) {
+        console.error('Alert query error:', error);
     }
 }
 
+// Upvote handler
 async function upvoteIncident(incidentId) {
     try {
-        const res = await fetch(`/api/incidents/${incidentId}/upvote/`, { method: 'POST' });
+        const res = await fetch(`/api/incidents/${incidentId}/upvote/`, {
+            method: 'POST',
+            headers: { 'X-CSRFToken': getCookie('csrftoken') }
+        });
+
+        if (res.status === 409) {
+            showToast('You have already upvoted this incident.', 'secondary');
+            return;
+        }
+        if (!res.ok) throw new Error(`Status ${res.status}`);
         const data = await res.json();
-        const el = document.getElementById(`upvote-count-${incidentId}`);
-        if (el) el.textContent = data.upvotes;
-    } catch (err) {
-        console.error('Upvote failed', err);
+
+        // Update the marker and its popup without reloading the map
+        const entry = incidentMarkers[incidentId];
+        if (entry) {
+            entry.inc.upvotes = data.upvotes;
+            entry.inc.severity = data.severity;
+            entry.inc.escalated = data.severity !== data.reported_severity;
+            entry.inc.next_escalation = data.next_escalation;
+
+            entry.marker.setStyle({
+                fillColor: getSeverityColor(data.severity),
+                weight: entry.inc.escalated ? 3 : 1
+            });
+            entry.marker.setPopupContent(createPopupHtml(entry.inc));
+        }
+
+        // Update the sidebar numbers
+        const upvotesEl = document.getElementById('total-upvotes');
+        upvotesEl.textContent = parseInt(upvotesEl.textContent) + 1;
+
+        if (data.escalated) {
+            if (data.severity === 'critical') {
+                const criticalEl = document.getElementById('critical-count');
+                criticalEl.textContent = parseInt(criticalEl.textContent) + 1;
+            }
+            showToast(`⚠️ Community escalated this hazard to <strong>${capitalize(data.severity)}</strong>.`, 'danger');
+        }
+    } catch (error) {
+        console.error('Upvote failed', error);
+        showToast('Upvote failed. Please try again.', 'secondary');
     }
 }
 
@@ -162,64 +416,117 @@ function clearProximityResults() {
     if (searchMarker) map.removeLayer(searchMarker);
     if (radiusCircle) map.removeLayer(radiusCircle);
     searchMarker = radiusCircle = null;
-    document.getElementById('proximity-results').innerHTML = '';
-    if (results) results.innerHTML = '';
 }
 
-function setupEventListener() {
-    document.getElementById('resetBtn').addEventListener('click', () => {
-        map.setView(DUBLIN_COORDS, DEFAULT_ZOOM, { animate: false });
-        clearProximityResults();
-    });
+// Update summary (the numbers come from the database, for incidents in view)
+function updateResultsSummary(summary) {
+    console.log(' Updating summary...');
+    const radius = document.getElementById('radius-input')?.value || '1.0';
+
+    document.getElementById('total-incidents').textContent = summary.total_incidents;
+    document.getElementById('incidents-count').textContent = summary.total_incidents;
+    document.getElementById('critical-count').textContent = summary.critical_incidents;
+    document.getElementById('total-upvotes').textContent = summary.total_upvotes;
+    document.getElementById('active-radius').textContent = `${radius} km`;
+}
+
+// Initialise when DOM is ready
+document.addEventListener('DOMContentLoaded', () => {
+    console.log('DOM ready, setting up dashboard...');
+
+    loadClusters();
+    loadHazardZones();
+
+    // Reload the clusters whenever the map is panned or zoomed
+    map.on('moveend', scheduleReload);
+
+    const modalEl = document.getElementById('reportModal');
 
     map.on('click', (e) => {
+        if (modalEl && modalEl.classList.contains('show')) return;
+
+        const lat = e.latlng.lat.toFixed(6);
+        const lng = e.latlng.lng.toFixed(6);
+
+        document.getElementById('hazardLat').value = lat;
+        document.getElementById('hazardLng').value = lng;
+
         runSpatialAlertCheck(e.latlng.lat, e.latlng.lng);
     });
 
-    const form = document.getElementById('incident-form')
-    form.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const payload = {
-            title: document.getElementById('hazard-title').value,
-            category: document.getElementById('hazard-category').value,
-            severity: document.getElementById('hazard-severity').value,
-            latitude: document.getElementById('hazard-lat').value,
-            longitude: document.getElementById('hazard-lng').value,
-        };
-
-        try {
-            const res = await fetch('/api/incidents/', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-            });
-            if (res.ok) {
-                const newInc = await res.json();
-                incidentsData.push(newInc);
-                renderIncidentMarkers(incidentsData);
-                renderHeatMap(incidentsData);
-                document.getElementById('reportModal').style.display = 'none';
-                form.reset();
-            } 
-        } catch (err) {
-            console.error('Error reporting incident:', err);
-        }
-     });
+    // Filter handlers
+    document.getElementById('apply-filters')?.addEventListener('click', () => {
+        currentFilters = {};
+        const cat = document.getElementById('category-filter')?.value;
+        const sev = document.getElementById('severity-filter')?.value;
+        
+        if (cat) currentFilters.category = cat;
+        if (sev) currentFilters.severity = sev;
+        
+        loadClusters();
+    });
     
-}
-
-function showLoading(show) {
-    const loading = document.getElementById('loading');
-    if (loading) loading.style.display = show ? 'block' : 'none';
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-    initMap();
-
-    document.getElementById('openReportModalBtn')?.addEventListener('click', () => {
-        document.getElementById('report-modal').style.display = 'flex';
+    document.getElementById('clear-filters')?.addEventListener('click', () => {
+        document.getElementById('category-filter').value = '';
+        document.getElementById('severity-filter').value = '';
+        document.getElementById('radius-input').value = '1';
+        currentFilters = {};
+        clearProximityResults();
+        document.getElementById('proximity-results').innerHTML = '<p class="text-muted mb-0">Click anywhere on the map to trigger a spatial hazard alert search.</p>';
+        loadClusters();
     });
-    document.getElementById('closeReportModalBtn')?.addEventListener('click', () => {
-        document.getElementById('report-modal').style.display = 'none';
+
+    // Layer toggles
+    document.getElementById('show-incidents')?.addEventListener('change', (e) => {
+        if (e.target.checked) map.addLayer(incidentsLayer);
+        else map.removeLayer(incidentsLayer);
     });
+
+    document.getElementById('show-heatmap')?.addEventListener('change', () => {
+        loadClusters();
+    });
+    
+    document.getElementById('show-hazard-zones')?.addEventListener('change', () => {
+        renderHazardZones(currentHazardZones);
+    });
+
+    // Submit new hazard report form
+    const form = document.getElementById('incidentForm');
+    if (form) {
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const payload = {
+                title: document.getElementById('hazardTitle').value,
+                category: document.getElementById('hazardCategory').value,
+                severity: document.getElementById('hazardSeverity').value,
+                latitude: parseFloat(document.getElementById('hazardLat').value),
+                longitude: parseFloat(document.getElementById('hazardLng').value)
+            };
+
+            try {
+                const res = await fetch('/api/incidents/', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': getCookie('csrftoken')
+                    },
+                    body: JSON.stringify(payload)
+                });
+
+                if (res.ok) {
+                    const modalInstance = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                    modalInstance.hide();
+                    form.reset();
+                    showToast('Hazard reported. Thank you!', 'success');
+                    loadClusters();
+                } else {
+                    alert('Failed to report hazard. Please verify your inputs.');
+                }
+            } catch (error) {
+                console.error('Error submitting hazard:', error);
+            }
+        });
+    }
 });
+
+console.log(' Dashboard script loaded');

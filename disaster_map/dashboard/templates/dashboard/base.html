@@ -1,4 +1,5 @@
 <!-- dashboard/templates/dashboard/base.html -->
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -13,23 +14,13 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 
     <!-- Custom CSS -->
-    <style>
-        body {
-            background-color: #c3c3c4;
-        }
-        .navbar-brand {
-            font-weight: bold;
-        }
-        .main-content {
-            min-height: calc(100vh - 76px);
-        }
-    </style>
+     <link rel="stylesheet" href="{% static 'css/base.css' %}">
 
     {% block head_extra %}{% endblock %}
 </head>
 <body>
     <!-- Navigation -->
-    <nav class="navbar navbar-expand-lg navbar-dark" style="background-color: #f84c21;">
+    <nav class="navbar navbar-expand-lg navbar-dark brand-bg">
         <div class="container-fluid">
             <a class="navbar-brand" href="{% url 'dashboard_index' %}">
                 Community Safety & Hazard  Dashboard

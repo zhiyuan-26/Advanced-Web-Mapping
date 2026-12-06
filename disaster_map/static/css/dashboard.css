@@ -1,0 +1,86 @@
+/* Styles for the dashboard page layout (loaded in index.html) */
+
+#map { 
+    height: 600px; 
+}
+
+.control-panel {
+    background: white;
+    padding: 20px;
+    border-radius: 8px;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    margin-bottom: 20px;
+}
+
+.filter-section {
+    border: 3px solid #c3c3c4;
+    border-radius: 5px;
+    padding: 15px;
+    margin-bottom: 15px;
+}
+
+.layer-toggle {
+    margin: 5px 0;
+}
+
+.stats-card {
+    background: #f84c21;
+    color: white;
+    padding: 20px;
+    border-radius: 10px;
+    margin-bottom: 15px;
+}
+
+.loading {
+    display: none;
+    text-align: center;
+    padding: 20px;
+}
+
+.feature-info {
+    position: absolute;
+    bottom: 10px;
+    left: 10px;
+    background: rgba(255,255,255,0.9);
+    padding: 10px;
+    border-radius: 5px;
+    display: none;
+    max-width: 300px;
+}
+
+/* Submit button in the report modal */
+.submit-btn {
+    border-radius: 5px;
+}
+
+.modal {
+    z-index: 10050 !important;
+}
+
+.modal-backdrop {
+    z-index: 10040 !important;
+}
+
+.modal-dialog {
+    z-index: 10060 !important;
+    pointer-events: auto !important;
+}
+
+.modal-content input, 
+.modal-content select, 
+.modal-content button {
+    pointer-events: auto !important;
+    position: relative;
+    z-index: 10070 !important;
+}
+
+/* Leaflet shapes (markers, hazard zones) */
+.leaflet-pane path {
+    pointer-events: auto !important;
+    stroke-linecap: round !important;
+    stroke-linejoin: round !important;
+}
+
+.leaflet-interactive {
+    cursor: pointer;
+}
