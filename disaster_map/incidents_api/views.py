@@ -96,31 +96,6 @@ def list_boundaries(request):
     return Response({'type': 'FeatureCollection', 'features': features})
 
 @api_view(['POST'])
-def nearest_incidents(request):
-    """
-    Return nearest incidents
-    """
-    serializer = DistanceSerializer(data=request.data)
-    if not serializer.is_valid():
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-    data = serializer.validated_data
-    user_point = Point(data['lng'], data['lat'], srid=4326)
-
-    incidents = Incident.objects.filter(
-        status='open', 
-        location__isnull=False
-    ).annotate(
-        distance=Distance('location', user_point)
-    ).order_by('distance')[:10]
-
-    return Response({
-        'search_point': {'lat': data['lat'], 'lng': data['lng']},
-        'total_found': len(incidents),
-        'nearest_incidents': IncidentListSerializer(incidents, many=True).data
-    })
-
-@api_view(['POST'])
 def check_hazard_alerts(request):
     """
     Proximity alert search: open incidents within radius_km of the user's point,

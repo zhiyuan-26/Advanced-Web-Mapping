@@ -45,8 +45,7 @@ class IncidentCreateSerializer(serializers.ModelSerializer):
         model = Incident
         fields = [
             'id', 'title', 'category', 'description',
-            'severity', 'status',
-            'latitude', 'longitude'
+            'severity', 'latitude', 'longitude'
         ]
 
     def validate_latitude(self, value):
@@ -63,13 +62,9 @@ class IncidentCreateSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         """Create incident with Point geometry from lat/lng"""
-        lat = validated_data.pop('latitude')
-        lng = validated_data.pop('longitude')
-
-        validated_data['latitude'] = lat
-        validated_data['longitude'] = lng
-        validated_data['location'] = Point(lng, lat, srid=4326)
-
+        validated_data['location'] = Point(
+            validated_data['longitude'], validated_data['latitude'], srid=4326
+        )
         return super().create(validated_data)
 
 class DistanceSerializer(serializers.Serializer):
@@ -77,7 +72,7 @@ class DistanceSerializer(serializers.Serializer):
 
     lat = serializers.FloatField()
     lng = serializers.FloatField()
-    radius_km = serializers.FloatField(min_value=0.1, max_value=20000)
+    radius_km = serializers.FloatField(min_value=0.1, max_value=20)
 
     def validate_lat(self, value):
         if not -90 <= value <= 90:

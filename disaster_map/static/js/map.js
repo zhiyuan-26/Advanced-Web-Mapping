@@ -113,6 +113,10 @@ async function loadClusters() {
         updateResultsSummary(data.summary);
     } catch (error) {
         console.error(' Error loading clusters:', error);
+        // Only tell the user about the latest request (older ones were superseded anyway)
+        if (requestId === latestRequestId) {
+            showToast('Could not load incidents. Showing the last loaded data.', 'secondary');
+        }
     } finally {
         if (requestId === latestRequestId) showLoading(false);
     }
@@ -374,18 +378,28 @@ async function runSpatialAlertCheck(lat, lng) {
 
         alerts.forEach(inc => {
             const item = document.createElement('li');
-            item.textContent = `${inc.title} (${inc.severity}) - ${inc.distance_km} km away`;
+
+            // Title, then category, a severity badge in the map's colours, and the distance.
+            // Text is inserted with escapeHtml so user-typed titles can't run as HTML.
+            item.innerHTML = `
+                <strong>${escapeHtml(inc.title)}</strong>
+                <span class="text-muted small">· ${escapeHtml(inc.category)}</span>
+                <span class="badge ms-1" style="background: ${getSeverityColor(inc.severity)};">${capitalize(inc.severity)}</span>
+                <span class="text-muted small ms-1">${inc.distance_km} km away</span>
+            `;
 
             // Zoom in far enough that clustering stops, then open this incident's popup
             item.onclick = () => {
                 popupToReopen = inc.id;
                 map.setView([inc.latitude, inc.longitude], 16);
             };
+            if (inc.escalated) item.insertAdjacentHTML('beforeend', ' <span class="small text-danger">⬆ escalated</span>');
             list.append(item);
         });
         results.append(list);
     } catch (error) {
         console.error('Alert query error:', error);
+        showToast('Hazard search failed. Please check your connection and try again.', 'secondary');
     }
 }
 
@@ -550,10 +564,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     showToast('Hazard reported. Thank you!', 'success');
                     loadClusters();
                 } else {
-                    alert('Failed to report hazard. Please verify your inputs.');
+                    // Show the serializer's validation messages (e.g. "latitude: Latitude must be between -90 and 90")
+                    let message = 'Could not report hazard. Please check your inputs.';
+                    try {
+                        const errors = await res.json();
+                        const details = Object.entries(errors)
+                            .map(([field, msgs]) => `${escapeHtml(field)}: ${escapeHtml([].concat(msgs).join(' '))}`)
+                            .join('<br>');
+                        if (details) message += `<br>${details}`;
+                    } catch (parseError) {
+                        // Response wasn't JSON (e.g. a server error page): keep the generic message
+                    }
+                    showToast(message, 'danger');
                 }
             } catch (error) {
                 console.error('Error submitting hazard:', error);
+                showToast('Could not submit report. Please check your connection.', 'secondary');
             }
         });
     }

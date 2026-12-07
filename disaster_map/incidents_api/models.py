@@ -12,9 +12,19 @@ class Incident(models.Model):
         ("high", "High"),
         ("critical", "Critical"),
     ]
+    CATEGORY_CHOICES = [
+        ("Flooding", "Flooding"),
+        ("Fallen Tree", "Fallen Tree"),
+        ("Road Hazard", "Road Hazard"),
+        ("Power Outage", "Power Outage"),
+    ]
+    STATUS_CHOICES = [
+        ("open", "Open"),
+        ("resolved", "Resolved"),
+    ]
 
     title = models.CharField(max_length=120)
-    category = models.CharField(max_length=50)
+    category = models.CharField(max_length=50, choices=CATEGORY_CHOICES)
     description = models.TextField(blank=True, null=True)
     reported_severity = models.CharField( # What the reporter chose; never changed by upvotes
         max_length=10,
@@ -30,7 +40,7 @@ class Incident(models.Model):
         editable=False,
         help_text="Effective severity after community upvote escalation."
     )
-    status = models.CharField(max_length=10, default="open")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="open")
     upvotes = models.PositiveIntegerField(default=0)
     image = models.ImageField(upload_to="incidents/", blank=True, null=True)
 
