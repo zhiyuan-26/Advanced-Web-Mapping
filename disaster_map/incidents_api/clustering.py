@@ -17,10 +17,7 @@ def grid_size_for_zoom(zoom):
     return degrees_per_pixel * CLUSTER_SIZE_PX
 
 severity_rank = Case(
-    When(severity='low', then=Value(0)),
-    When(severity='medium', then=Value(1)),
-    When(severity='high', then=Value(2)),
-    When(severity='critical', then=Value(3)),
+    *[When(severity=level, then=Value(rank)) for rank, level in enumerate(SEVERITY_LEVELS)],
     output_field=IntegerField()
 )
 

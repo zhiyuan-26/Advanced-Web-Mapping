@@ -24,11 +24,12 @@ let radiusCircle = null;
 let heatLayer = null;
 
 let currentFilters = {};
-let currentHazardZones = {};
+let currentHazardZones = [];
 let incidentMarkers = {}; // incident id -> { marker, inc } for the single incidents on the map
 let popupToReopen = null; // id of the incident whose popup should open after the next reload
 let reloadTimer = null; // waits until the map stops moving before reloading
 let latestRequestId = 0; // used to ignore old responses that arrive late
+let lastSearch = null; // { lat, lng } of the latest proximity search, re-run when the filters change
 
 // Severity colors
 function getSeverityColor(severity) {
@@ -292,12 +293,13 @@ function renderHazardZones(zones) {
             };
         },
         onEachFeature: (feature, layer) => {
-            layer.bindPopup(`
-                <div style="min-width: 160px;">
-                    <h6 class="text-danger fw-bold mb-1">⚠️ Hazard Risk Zone</h6>
-                    <strong>${escapeHtml(feature.properties?.name || 'Active Risk Area')}</strong>
-                </div>
-            `);
+            const zoneName = feature.properties?.name || 'Active Risk Area';
+
+            // Name shows on hover (follows the mouse), so a click can still run the proximity search
+            layer.bindTooltip(`
+                <strong class="text-danger">⚠️ Hazard Risk Zone</strong><br>
+                ${escapeHtml(zoneName)}
+            `, { sticky: true, direction: 'top' });
         }
     });
 
@@ -305,12 +307,22 @@ function renderHazardZones(zones) {
     console.log("Hazard polygons successfully rendered to Leaflet layer.");
 }
 
-// Spatial radius alert query
+// Short description of the active filters for the results heading, e.g. "Flooding / Medium "
+function describeFilters() {
+    const parts = [];
+    if (currentFilters.category) parts.push(currentFilters.category);
+    if (currentFilters.severity) parts.push(capitalize(currentFilters.severity));
+    return parts.length ? `${parts.join(' / ')} ` : '';
+}
+
+// Spatial radius alert query (ST_DWithin) plus risk zone check (ST_Contains), both done by PostGIS
+// The active category/severity filters are sent too, so the results match what the map shows
 async function runSpatialAlertCheck(lat, lng) {
     const radiusInput = document.getElementById('radius-input');
     let radiusKm = radiusInput ? parseFloat(radiusInput.value) : 1;
     if (!Number.isFinite(radiusKm) || radiusKm <= 0) radiusKm = 1.0;
 
+    lastSearch = { lat, lng };
     clearProximityResults();
 
     try {
@@ -320,7 +332,7 @@ async function runSpatialAlertCheck(lat, lng) {
                 'Content-Type': 'application/json',
                 'X-CSRFToken': getCookie('csrftoken')
             },
-            body: JSON.stringify({ lat, lng, radius_km: radiusKm })
+            body: JSON.stringify({ lat, lng, radius_km: radiusKm, ...currentFilters })
         });
 
         if (!res.ok) throw new Error(`Status ${res.status}`);
@@ -331,17 +343,29 @@ async function runSpatialAlertCheck(lat, lng) {
             radius: radiusKm * 1000, 
             color: '#dc3545', 
             fillColor: '#dc3545', 
-            fillOpacity: 0.1 
+            fillOpacity: 0.1,
+            interactive: false // let clicks pass through to the risk zones and map underneath
         }).addTo(map);
 
         map.fitBounds(radiusCircle.getBounds(), { padding: [30, 30], animate: true });
 
         const results = document.getElementById('proximity-results');
+        results.innerHTML = '';
+
+        // Geofence warning from PostGIS (ST_Contains): risk zones containing the searched point
+        const insideZones = data.risk_zones || [];
+        if (insideZones.length > 0) {
+            const zoneAlert = document.createElement('div');
+            zoneAlert.className = 'alert alert-danger py-2 mb-2';
+            zoneAlert.textContent = `⚠️ This location is inside a risk zone: ${insideZones.join(', ')}`;
+            results.append(zoneAlert);
+        }
+
         const alerts = data.incidents || [];
-        results.innerHTML = `<h6>Found <strong>${alerts.length}</strong> active hazards within ${radiusKm} km:</h6>`;
+        results.insertAdjacentHTML('beforeend', `<h6>Found <strong>${alerts.length}</strong> active ${escapeHtml(describeFilters())}hazards within ${radiusKm} km:</h6>`);
 
         if (alerts.length === 0) {
-            results.innerHTML += `<p class="text-muted">No active hazards detected in this radius zone.</p>`;
+            results.insertAdjacentHTML('beforeend', `<p class="text-muted mb-0">No matching hazards detected in this radius zone.</p>`);
             return;
         }
 
@@ -464,6 +488,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sev) currentFilters.severity = sev;
         
         loadClusters();
+
+        // Re-run the latest proximity search so its results match the new filters
+        if (lastSearch) {
+            runSpatialAlertCheck(lastSearch.lat, lastSearch.lng);
+        }
     });
     
     document.getElementById('clear-filters')?.addEventListener('click', () => {
@@ -471,6 +500,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('severity-filter').value = '';
         document.getElementById('radius-input').value = '1';
         currentFilters = {};
+        lastSearch = null;
         clearProximityResults();
         document.getElementById('proximity-results').innerHTML = '<p class="text-muted mb-0">Click anywhere on the map to trigger a spatial hazard alert search.</p>';
         loadClusters();

@@ -1,5 +1,11 @@
 /* Styles for the dashboard page layout (loaded in index.html) */
 
+:root {
+    /* Space taken by the navbar, footer and margins. If the page still scrolls
+       slightly (or leaves a gap at the bottom), adjust this one value. */
+    --dashboard-offset: 60px;
+}
+
 #map { 
     height: 600px; 
 }
@@ -83,4 +89,56 @@
 
 .leaflet-interactive {
     cursor: pointer;
+}
+
+@media (min-width: 768px) {
+    .dashboard-layout {
+        height: calc(100dvh - var(--dashboard-offset));
+        padding-top: 0.75rem;
+        overflow: hidden;
+    }
+
+    .dashboard-layout > .row {
+        height: 100%;
+    }
+
+    .dashboard-sidebar {
+        height: 100%;
+        overflow-y: auto;
+        padding-bottom: 1rem;
+    }
+
+    .dashboard-main {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 0.75rem;
+        padding-bottom: 0.5rem;
+    }
+
+    /* Map grows to fill whatever height the results panel leaves */
+    .map-pane {
+        flex: 1 1 auto;
+        min-height: 0;
+    }
+
+    .map-pane #map {
+        height: 100%;
+    }
+
+    /* Results panel: fixed share of the column; long result lists scroll inside */
+    .results-pane {
+        flex: 0 0 auto;
+    }
+
+    .results-pane .card-body {
+        max-height: 22vh;
+        overflow-y: auto;
+    }
+}
+
+@media (max-width: 767.98px) {
+    .map-pane #map {
+        height: 60vh;
+    }
 }

@@ -10,150 +10,141 @@
 {% endblock %}
 
 {% block content %}
-<div class="container-fluid mt-3">
-        <div class="row">
-            <!-- Control Panel -->
-            <div class="col-md-3">
-                <div class="control-panel">
-                    <h5>📊 Hazard Overview</h5>
-                    <div class="stats-card">
-                        <h6>Active Incidents in View: <span id="total-incidents">0</span></h6>
-                        <h6>Critical Hazards in View: <span id="critical-count">0</span></h6>
-                    </div>
-
-                    <!-- Report Button -->
-                    <button id="openReportModalBtn" class="btn btn-danger w-100 mb-3 fw-bold" data-bs-toggle="modal" data-bs-target="#reportModal">
-                        + Report New Hazard
-                    </button>
-
-                    <!-- Layer Controls -->
-                    <div class="filter-section">
-                        <h6>🗺️ Map Layers</h6>
-                        <div class="layer-toggle">
-                            <input type="checkbox" id="show-incidents" checked>
-                            <label for="show-incidents">Show Incident Clusters</label>
-                        </div>
-                        <div class="layer-toggle">
-                            <input type="checkbox" id="show-heatmap" checked>
-                            <label for="show-heatmap">Show Severity Heatmap</label>
-                        </div>
-                        <div class="layer-toggle">
-                            <input type="checkbox" id="show-hazard-zones" checked>
-                            <label for="show-hazard-zones" class="fw-bold text-danger">Show Hazard Risk Zones</label>
-                        </div>
-                    </div>
-
-                    <!-- Community escalation thresholds (settings.SEVERITY_UPVOTE_THRESHOLDS) -->
-                    <div class="filter-section">
-                        <h6>👍 Community Escalation</h6>
-                        <p class="small text-muted mb-2">Upvotes raise an incident's severity; they never lower it.</p>
-                        <ul class="list-unstyled small mb-0">
-                            {% for level, upvotes in escalation_thresholds %}
-                            <li><span class="severity-dot sev-{{ level }}"></span>{{ upvotes }}+ upvotes &rarr; <strong>{{ level|capfirst }}</strong></li>
-                            {% endfor %}
-                        </ul>
-                    </div>
-
-                    <!-- Incident Filters -->
-                    <div class="filter-section">
-                        <h6>🚨 Incident Filters</h6>
-                        <div class="mb-2">
-                            <label class="form-label" for="category-filter">Category</label>
-                            <select id="category-filter" class="form-select form-select-sm">
-                                <option value="">All Categories</option>
-                                <option value="Flooding">Flooding</option>
-                                <option value="Fallen Tree">Fallen Tree</option>
-                                <option value="Road Hazard">Road Hazard</option>
-                                <option value="Power Outage">Power Outage</option>
-                            </select>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label" for="severity-filter">Severity Level</label>
-                            <select id="severity-filter" class="form-select form-select-sm">
-                                <option value="">All Severities</option>
-                                <option value="low">Low</option>
-                                <option value="medium">Medium</option>
-                                <option value="high">High</option>
-                                <option value="critical">Critical</option>
-                            </select>
-                        </div>
-                        <div class="mb-2">
-                            <label class="form-label">Alert Radius (km)</label>
-                            <input type="number" id="radius-input" class="form-control form-control-sm" value="1" min="0.1" max="20000" step="0.1">
-                        </div>
-                    </div>
-
-                    <!-- Action Buttons -->
-                    <div class="d-grid gap-2">
-                        <button id="apply-filters" class="btn brand-bg">Apply Filters</button>
-                        <button id="clear-filters" class="btn btn-outline-secondary">
-                            Clear All
-                        </button>
-                    </div>
-                    <!-- Summary Cards -->
-                    <div class="mt-3">
-                        <h5>🪧 Summary</h5>
-                        <div class="col">
-                            <div class="row-md-4">
-                                <div class="card">
-                                    <div class="card-body text-center">
-                                        <h5 class="card-title">Incidents Displayed</h5>
-                                        <h3 class="text-danger" id="incidents-count">0</h3>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="row-md-4">
-                                <div class="card">
-                                    <div class="card-body text-center">
-                                        <h5 class="card-title">Community Upvotes</h5>
-                                        <h3 class="text-primary" id="total-upvotes">0</h3>
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="row-md-4">
-                                <div class="card">
-                                    <div class="card-body text-center">
-                                        <h5 class="card-title">Current Search Radius</h5>
-                                        <h3 class="text-info" id="active-radius">1.0 km</h3>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
+<!-- On desktop the dashboard fills the viewport: the sidebar scrolls on its own,
+     and the map plus the results panel share the right-hand column -->
+<div class="container-fluid dashboard-layout">
+    <div class="row">
+        <!-- Control Panel (scrolls independently) -->
+        <aside class="col-md-3 dashboard-sidebar">
+            <div class="control-panel">
+                <h5>📊 Hazard Overview</h5>
+                <div class="stats-card">
+                    <h6>Active Incidents in View: <span id="total-incidents">0</span></h6>
+                    <h6>Critical Hazards in View: <span id="critical-count">0</span></h6>
                 </div>
-            </div>
 
-            <!-- Map Container -->
-            <div class="col-md-9">
-                <div class="position-relative">
-                    <div id="map"></div>
-                    <div class="loading" id="loading">
-                        <div class="spinner-border text-primary" role="status">
-                            <span class="visually-hidden">Loading...</span>
-                        </div>
-                        <p>Loading incident data...</p>
+                <!-- Report Button -->
+                <button id="openReportModalBtn" class="btn btn-danger w-100 mb-3 fw-bold" data-bs-toggle="modal" data-bs-target="#reportModal">
+                    + Report New Hazard
+                </button>
+
+                <!-- Layer Controls -->
+                <div class="filter-section">
+                    <h6>🗺️ Map Layers</h6>
+                    <div class="layer-toggle">
+                        <input type="checkbox" id="show-incidents" checked>
+                        <label for="show-incidents">Show Incident Clusters</label>
                     </div>
-                    <div class="feature-info" id="feature-info">
-                        <!-- Feature details will be displayed here -->
+                    <div class="layer-toggle">
+                        <input type="checkbox" id="show-heatmap" checked>
+                        <label for="show-heatmap">Show Severity Heatmap</label>
+                    </div>
+                    <div class="layer-toggle">
+                        <input type="checkbox" id="show-hazard-zones" checked>
+                        <label for="show-hazard-zones" class="fw-bold text-danger">Show Hazard Risk Zones</label>
                     </div>
                 </div>
 
-                <!-- Proximity Results Panel -->
+                <!-- Community escalation thresholds (settings.SEVERITY_UPVOTE_THRESHOLDS) -->
+                <div class="filter-section">
+                    <h6>👍 Community Escalation</h6>
+                    <p class="small text-muted mb-2">Upvotes raise an incident's severity; they never lower it.</p>
+                    <ul class="list-unstyled small mb-0">
+                        {% for level, upvotes in escalation_thresholds %}
+                        <li><span class="severity-dot sev-{{ level }}"></span>{{ upvotes }}+ upvotes &rarr; <strong>{{ level|capfirst }}</strong></li>
+                        {% endfor %}
+                    </ul>
+                </div>
+
+                <!-- Incident Filters -->
+                <div class="filter-section">
+                    <h6>🚨 Incident Filters</h6>
+                    <div class="mb-2">
+                        <label class="form-label" for="category-filter">Category</label>
+                        <select id="category-filter" class="form-select form-select-sm">
+                            <option value="">All Categories</option>
+                            <option value="Flooding">Flooding</option>
+                            <option value="Fallen Tree">Fallen Tree</option>
+                            <option value="Road Hazard">Road Hazard</option>
+                            <option value="Power Outage">Power Outage</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label" for="severity-filter">Severity Level</label>
+                        <select id="severity-filter" class="form-select form-select-sm">
+                            <option value="">All Severities</option>
+                            <option value="low">Low</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High</option>
+                            <option value="critical">Critical</option>
+                        </select>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label" for="radius-input">Alert Radius (km)</label>
+                        <input type="number" id="radius-input" class="form-control form-control-sm" value="1" min="0.1" max="20" step="0.1">
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="d-grid gap-2">
+                    <button id="apply-filters" class="btn brand-bg">Apply Filters</button>
+                    <button id="clear-filters" class="btn btn-outline-secondary">Clear All</button>
+                </div>
+
+                <!-- Summary Cards -->
                 <div class="mt-3">
-                    <div class="card">
-                        <div class="card-header text-white font-weight-bold brand-bg">
-                            📍 Nearby Hazard Alerts & Spatial Results
+                    <h5>🪧 Summary</h5>
+                    <div class="d-grid gap-2">
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5 class="card-title">Incidents Displayed</h5>
+                                <h3 class="text-danger mb-0" id="incidents-count">0</h3>
+                            </div>
                         </div>
-                        <div class="card-body">
-                            <div id="proximity-results">
-                                <p class="text-muted mb-0">Click anywhere on the map to trigger a spatial hazard alert search.</p>
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5 class="card-title">Community Upvotes</h5>
+                                <h3 class="text-primary mb-0" id="total-upvotes">0</h3>
+                            </div>
+                        </div>
+                        <div class="card">
+                            <div class="card-body text-center">
+                                <h5 class="card-title">Current Search Radius</h5>
+                                <h3 class="text-info mb-0" id="active-radius">1.0 km</h3>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
-        </div>
+        </aside>
+
+        <!-- Map + results (fill the remaining height on desktop) -->
+        <main class="col-md-9 dashboard-main">
+            <div class="map-pane position-relative">
+                <div id="map"></div>
+                <div class="loading" id="loading">
+                    <div class="spinner-border text-primary" role="status">
+                        <span class="visually-hidden">Loading...</span>
+                    </div>
+                    <p>Loading incident data...</p>
+                </div>
+                <div class="feature-info" id="feature-info">
+                    <!-- Feature details will be displayed here -->
+                </div>
+            </div>
+
+            <!-- Proximity Results Panel (fixed height, scrolls internally) -->
+            <div class="results-pane card">
+                <div class="card-header text-white fw-bold brand-bg">
+                    📍 Nearby Hazard Alerts & Spatial Results
+                </div>
+                <div class="card-body">
+                    <div id="proximity-results">
+                        <p class="text-muted mb-0">Click anywhere on the map to trigger a spatial hazard alert search.</p>
+                    </div>
+                </div>
+            </div>
+        </main>
     </div>
 </div>
 

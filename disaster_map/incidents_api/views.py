@@ -123,7 +123,9 @@ def nearest_incidents(request):
 @api_view(['POST'])
 def check_hazard_alerts(request):
     """
-    Return incidents within radius of user's point
+    Proximity alert search: open incidents within radius_km of the user's point,
+    nearest first, plus the hazard risk zones that contain the point.
+    Honours the same optional category/severity filters as the map.
     """
     serializer = DistanceSerializer(data=request.data)
     if not serializer.is_valid():
@@ -132,19 +134,24 @@ def check_hazard_alerts(request):
     data = serializer.validated_data
     user_point = Point(data['lng'], data['lat'], srid=4326)
 
-    # Spatial query: within 10 km radius OR inside active Hazard Polygon
-    alerts = Incident.objects.filter(
-        status='open',
+    # Spatial query (ST_DWithin): incidents within the radius, filtered like the map
+    alerts = filter_open_incidents(request.data).filter(
         location__isnull=False,
         location__distance_lte=(user_point, D(km=data['radius_km']))
     ).annotate(
         distance=Distance('location', user_point)
     ).order_by('distance')
 
+    # Point-in-polygon (ST_Contains): risk zones the searched point falls inside
+    risk_zones = MunicipalBoundary.objects.filter(
+        mpoly__contains=user_point
+    ).values_list('name', flat=True)
+
     return Response({
         'user_location': {'lat': data['lat'], 'lng': data['lng']},
         'radius_km': data['radius_km'],
         'total_alerts': alerts.count(),
+        'risk_zones': list(risk_zones),
         'incidents': IncidentListSerializer(alerts, many=True).data
     })
 
