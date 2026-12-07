@@ -1,0 +1,21 @@
+# Secrets: environment variables come from App Service settings, not the image
+.env
+.env.*
+!.env.example
+
+# Local build output, regenerated inside the image
+staticfiles/
+__pycache__/
+*.py[cod]
+
+# Version control, editors and OS files
+.git/
+.gitignore
+.vscode/
+.idea/
+.DS_Store
+
+# Not needed to run the app
+reference/
+.pytest_cache/
+*.zip

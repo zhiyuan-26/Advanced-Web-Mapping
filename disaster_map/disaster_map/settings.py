@@ -1,24 +1,78 @@
 import os
 from pathlib import Path
 
-# Build paths inside the project like this: BASE_DIR / 'subdir'.
+from django.core.exceptions import ImproperlyConfigured
+
+# Build paths inside the project like this: BASE_DIR / 'subdir'
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# -----------------------------------------------------------------------------
+# Environment helpers
+# -----------------------------------------------------------------------------
+
+def env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def env_list(name, default=''):
+    """Comma-separated env var -> list, ignoring blanks and whitespace."""
+    return [item.strip() for item in os.environ.get(name, default).split(',') if item.strip()]
+
+
+def env_required(name):
+    value = os.environ.get(name)
+    if not value:
+        raise ImproperlyConfigured(f'The {name} environment variable is required.')
+    return value
+
+# -----------------------------------------------------------------------------
+# Core security settings
+# -----------------------------------------------------------------------------
+
+# Defaults to False so a missing variable never turns debug on in production
+DEBUG = env_bool('DJANGO_DEBUG', default=False)
+
+# Required in production. Local development (DEBUG=True) falls back to an insecure key
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-)_!bg6)mxs8($_+u@kg&&pt5s1-ywe3a8g%&k=fbu(*w)yxbaz'
+    else:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is False.')
+
+ALLOWED_HOSTS = env_list('DJANGO_ALLOWED_HOSTS', default='localhost,127.0.0.1')
+CSRF_TRUSTED_ORIGINS = env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
+
+# Azure App Service sets WEBSITE_HOSTNAME (e.g. myapp.azurewebsites.net) automatically,
+# so the default hostname works without being typed into the settings.
+AZURE_HOSTNAME = os.environ.get('WEBSITE_HOSTNAME')
+if AZURE_HOSTNAME:
+    if AZURE_HOSTNAME not in ALLOWED_HOSTS:
+        ALLOWED_HOSTS.append(AZURE_HOSTNAME)
+    if f'https://{AZURE_HOSTNAME}' not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(f'https://{AZURE_HOSTNAME}')
 
 SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
+# App Service terminates HTTPS and forwards plain HTTP to the container,
+# with X-Forwarded-Proto telling Django what the browser actually used
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-)_!bg6)mxs8($_+u@kg&&pt5s1-ywe3a8g%&k=fbu(*w)yxbaz'
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    # Prefer turning on "HTTPS Only" in App Service; this redirect is a fallback.
+    SECURE_SSL_REDIRECT = env_bool('DJANGO_SECURE_SSL_REDIRECT', default=False)
+    # Start at 0 and raise it (e.g. 3600, then 31536000) once HTTPS is confirmed working.
+    SECURE_HSTS_SECONDS = int(os.environ.get('DJANGO_SECURE_HSTS_SECONDS', '0'))
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
-
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '10.156.5.44', '*']
-
-
+# -----------------------------------------------------------------------------
 # Application definition
+# -----------------------------------------------------------------------------
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -26,6 +80,8 @@ INSTALLED_APPS = [
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
+    # Makes runserver serve static files through WhiteNoise too, matching production
+    'whitenoise.runserver_nostatic',
     'django.contrib.staticfiles',
     'django.contrib.gis',
     'django.contrib.humanize',
@@ -45,6 +101,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise must come straight after SecurityMiddleware
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -76,8 +134,11 @@ REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
 }
 
-# CORS settings for frontend development
-CORS_ALLOW_ALL_ORIGINS = True  # Only for development
+# CORS: the dashboard is served by Django itself (same origin), so production needs
+# no cross-origin access unless another frontend calls the API. List those origins
+# in DJANGO_CORS_ALLOWED_ORIGINS. Local development allows every origin.
+CORS_ALLOW_ALL_ORIGINS = DEBUG
+CORS_ALLOWED_ORIGINS = env_list('DJANGO_CORS_ALLOWED_ORIGINS')
 CORS_ALLOW_CREDENTIALS = True
 
 # API Documentation
@@ -108,17 +169,27 @@ TEMPLATES = [
 WSGI_APPLICATION = 'disaster_map.wsgi.application'
 
 
+# -----------------------------------------------------------------------------
 # Database
-# https://docs.djangoproject.com/en/5.2/ref/settings/#databases
+# Local: the postgis container from compose.yaml.
+# Azure: Azure Database for PostgreSQL - Flexible Server, which requires SSL
+#        (set DATABASE_SSLMODE=require).
+# -----------------------------------------------------------------------------
 
 DATABASES = {
     "default": {
         "ENGINE": "django.contrib.gis.db.backends.postgis",
-        "NAME": os.environ["DATABASE_NAME"],
-        "USER": os.environ["DATABASE_USER"],
-        "PASSWORD": os.environ["DATABASE_PASSWORD"],
-        "HOST": os.environ["DATABASE_HOST"],
-        "PORT": os.environ["DATABASE_PORT"],
+        'NAME': env_required('DATABASE_NAME'),
+        'USER': env_required('DATABASE_USER'),
+        'PASSWORD': env_required('DATABASE_PASSWORD'),
+        'HOST': env_required('DATABASE_HOST'),
+        'PORT': os.environ.get('DATABASE_PORT', '5432'),
+        # Reuse connections between requests instead of opening one per request
+        'CONN_MAX_AGE': int(os.environ.get('DATABASE_CONN_MAX_AGE', '60')),
+        'CONN_HEALTH_CHECKS': True,
+        'OPTIONS': {
+            'sslmode': os.environ.get('DATABASE_SSLMODE', 'prefer'),
+        },
     }
 }
 
@@ -154,21 +225,52 @@ USE_I18N = True
 USE_TZ = True
 
 
-# Static files (CSS, JavaScript, Images)
-# https://docs.djangoproject.com/en/5.2/howto/static-files/
+# -----------------------------------------------------------------------------
+# Static files (CSS, JavaScript, Images), served by WhiteNoise
+# https://whitenoise.readthedocs.io/en/stable/django.html
+# -----------------------------------------------------------------------------
 
 STATIC_URL = 'static/'
-STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 STATICFILES_DIRS = [
-    os.path.join(BASE_DIR, 'static'),
+    BASE_DIR / 'static',
 ]
 
-# Allow cross-origin requests for the frontend
-CORS_ALLOW_ALL_ORIGINS = True  # For development only
-CORS_ALLOW_CREDENTIALS = True
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        # Production: compressed files with content hashes in their names, cached forever.
+        # Development: plain storage, so no collectstatic is needed.
+        'BACKEND': (
+            'django.contrib.staticfiles.storage.StaticFilesStorage'
+            if DEBUG
+            else 'whitenoise.storage.CompressedManifestStaticFilesStorage'
+        ),
+    },
+}
 
-# Ensure DEBUG is True during development for automatic static file serving
-DEBUG = os.getenv('DJANGO_DEBUG', 'True') == 'True'
+# If a file is missing from the collectstatic manifest, 
+# fall back to its plain name instead of raising a 500 error.
+WHITENOISE_MANIFEST_STRICT = False
+
+
+# -----------------------------------------------------------------------------
+# Logging: send everything to stdout/stderr so it appears in App Service's log stream
+# -----------------------------------------------------------------------------
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'console': {'class': 'logging.StreamHandler'},
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
+    },
+}
 
 # Community upvotes needed to escalate an incident to each severity level.
 # An incident's severity is the higher of its reported level and this escalation.

@@ -1,7 +1,8 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
 
@@ -21,14 +22,28 @@ RUN apt-get update \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy project files
-COPY . .
+# Run as an unprivileged user rather than root
+RUN useradd --create-home --uid 1000 appuser
 
-# Collect static files at build time (optional, for production)
-# RUN python manage.py collectstatic --noinput
+# Copy project files (.dockerignore keeps .env and other local files out)
+COPY --chown=appuser:appuser . .
 
-# Expose Django port
+# Collect static files into /app/staticfiles for WhiteNoise.
+# settings.py needs these variables to load, but collectstatic never connects
+# to the database, so placeholder values are enough. They exist only for this
+# command and are not stored in the image.
+RUN DJANGO_DEBUG=False \
+    DJANGO_SECRET_KEY=collectstatic-build-only \
+    DATABASE_NAME=build DATABASE_USER=build DATABASE_PASSWORD=build DATABASE_HOST=build \
+    python manage.py collectstatic --noinput \
+    && chown -R appuser:appuser /app/staticfiles
+
+USER appuser
+
+# App Service: set the WEBSITES_PORT app setting to 8000
 EXPOSE 8000
 
-# Default command
-CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+# Runs migrations first when DJANGO_MIGRATE_ON_START=True, then starts gunicorn
+# (settings in gunicorn.conf.py). If a migration fails, the container stops
+# instead of serving against a half-migrated database.
+CMD ["sh", "-c", "if [ \"$DJANGO_MIGRATE_ON_START\" = \"True\" ]; then python manage.py migrate --noinput; fi && exec gunicorn disaster_map.wsgi:application"]

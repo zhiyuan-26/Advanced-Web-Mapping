@@ -3,7 +3,7 @@
 // Rendered as a Django template by dashboard.views.service_worker and served at /sw.js,
 // so its scope is the whole site. The static tag keeps the file names right after collectstatic.
 
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const STATIC_CACHE = `static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `runtime-${CACHE_VERSION}`;
 const TILE_CACHE = `tiles-${CACHE_VERSION}`;
@@ -62,8 +62,10 @@ self.addEventListener('fetch', (event) => {
     const request = event.request;
 
     // Reports, upvotes and alert searches are POSTs: always send them to the network
-    if (request.method !== 'GET') {
-        return;
+    // Only handle normal web requests: skip browser extensions (chrome-extension://),
+    // data: URLs, and non-GET requests such as POST upvotes and reports
+    if (request.method !== 'GET' || !request.url.startsWith('http')) {
+        return; // let the browser handle it normally
     }
 
     const url = new URL(request.url);
@@ -151,7 +153,8 @@ async function staticCacheFirst(request) {
         const response = await fetch(request);
         if (response.ok || response.type === 'opaque') {
             const cache = await caches.open(RUNTIME_CACHE);
-            cache.put(request, response.clone());
+            // Caching is best-effort: a failure here shouldn't break the request
+            cache.put(request, response.clone()).catch(() => {});
         }
         return response;
     } catch (error) {
