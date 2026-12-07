@@ -19,3 +19,4 @@ __pycache__/
 reference/
 .pytest_cache/
 *.zip
+staticfiles/
