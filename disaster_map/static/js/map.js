@@ -233,6 +233,7 @@ function createPopupHtml(inc) {
     return `
         <div class="incident-popup">
             <h6 style="margin: 0 0 5px 0;">${escapeHtml(inc.title)}</h6>
+            ${inc.description ? `<p class="small text-muted" style="margin:2px 0;">${escapeHtml(inc.description)}</p>` : ''}
             <p style="margin:2px 0;"><strong>Category:</strong> ${escapeHtml(inc.category)}</p>
             <p style="margin:2px 0;"><strong>Severity:</strong>
                 <span class="badge" style="background: ${getSeverityColor(inc.severity)};">${capitalize(inc.severity)}</span>
@@ -480,6 +481,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const modalEl = document.getElementById('reportModal');
 
+    // Click the map: fill the report form's coordinates and run a proximity search there
     map.on('click', (e) => {
         if (modalEl && modalEl.classList.contains('show')) return;
 
@@ -492,15 +494,37 @@ document.addEventListener('DOMContentLoaded', () => {
         runSpatialAlertCheck(e.latlng.lat, e.latlng.lng);
     });
 
+    // Location-aware alerts: search around the device's real GPS position (needs HTTPS or localhost)
+    document.getElementById('useLocationBtn')?.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+            showToast('Location is not supported by this browser.', 'secondary');
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(
+            (pos) => {
+                const { latitude, longitude } = pos.coords;
+                // Pre-fill the report form so the user can report a hazard where they stand
+                document.getElementById('hazardLat').value = latitude.toFixed(6);
+                document.getElementById('hazardLng').value = longitude.toFixed(6);
+                runSpatialAlertCheck(latitude, longitude);
+            },
+            (err) => showToast(
+                err.code === err.PERMISSION_DENIED ? 'Location permission was denied.' : 'Could not get your location.',
+                'secondary'
+            ),
+            { enableHighAccuracy: true, timeout: 10000 }
+        );
+    });
+
     // Filter handlers
     document.getElementById('apply-filters')?.addEventListener('click', () => {
         currentFilters = {};
         const cat = document.getElementById('category-filter')?.value;
         const sev = document.getElementById('severity-filter')?.value;
-        
+
         if (cat) currentFilters.category = cat;
         if (sev) currentFilters.severity = sev;
-        
+
         loadClusters();
 
         // Re-run the latest proximity search so its results match the new filters
@@ -508,7 +532,7 @@ document.addEventListener('DOMContentLoaded', () => {
             runSpatialAlertCheck(lastSearch.lat, lastSearch.lng);
         }
     });
-    
+
     document.getElementById('clear-filters')?.addEventListener('click', () => {
         document.getElementById('category-filter').value = '';
         document.getElementById('severity-filter').value = '';
@@ -529,7 +553,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('show-heatmap')?.addEventListener('change', () => {
         loadClusters();
     });
-    
+
     document.getElementById('show-hazard-zones')?.addEventListener('change', () => {
         renderHazardZones(currentHazardZones);
     });
@@ -541,6 +565,7 @@ document.addEventListener('DOMContentLoaded', () => {
             e.preventDefault();
             const payload = {
                 title: document.getElementById('hazardTitle').value,
+                description: document.getElementById('hazardDescription').value.trim(),
                 category: document.getElementById('hazardCategory').value,
                 severity: document.getElementById('hazardSeverity').value,
                 latitude: parseFloat(document.getElementById('hazardLat').value),

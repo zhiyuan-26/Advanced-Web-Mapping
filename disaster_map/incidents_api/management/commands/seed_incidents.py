@@ -91,8 +91,6 @@ class Command(BaseCommand):
                 status='open',
                 # Most reports get a few votes; a handful get enough to escalate.
                 upvotes=min(int(random.expovariate(1 / 4)), 30),
-                latitude=lat,
-                longitude=lng,
                 location=Point(lng, lat, srid=4326),
             )
             # bulk_create() skips save(), so derive the escalated severity here.

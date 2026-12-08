@@ -6,16 +6,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Install system dependencies for GIS (GDAL, GEOS, PROJ, GDAL Python bindings)
+# GeoDjango's runtime libraries only (no compilers or -dev headers): gdal-bin pulls in
+# libgdal, libgeos_c and libproj, which Django loads through ctypes
 RUN apt-get update \
     && apt-get install --yes --no-install-recommends \
         binutils \
         gdal-bin \
-        libgdal-dev \
-        libgeos-dev \
-        libproj-dev \
-        gdal-data \
-        python3-gdal \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy and install Python dependencies

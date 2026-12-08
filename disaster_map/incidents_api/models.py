@@ -45,9 +45,8 @@ class Incident(models.Model):
     image = models.ImageField(upload_to="incidents/", blank=True, null=True)
 
     # PostGIS Spatial Geometries (PointField gets a GiST spatial index by default)
+    # The point is the single source of truth; latitude/longitude below are read from it
     location = models.PointField(srid=4326)
-    latitude = models.FloatField(null=True, blank=True)
-    longitude = models.FloatField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -56,6 +55,20 @@ class Incident(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.category})"
+
+    @property
+    def latitude(self) -> float | None:
+        """
+        Latitude (Y) of the PostGIS point
+        """
+        return self.location.y if self.location else None
+
+    @property
+    def longitude(self) -> float | None:
+        """
+        Longitude (X) of the PostGIS point
+        """
+        return self.location.x if self.location else None
 
     @property
     def is_escalated(self):

@@ -2,9 +2,9 @@ from django.urls import reverse
 from django.test import SimpleTestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APITestCase
-from django.contrib.gis.geos import Point
+from django.contrib.gis.geos import Point, Polygon, MultiPolygon
 
-from incidents_api.models import Incident
+from incidents_api.models import Incident, MunicipalBoundary
 from incidents_api.clustering import MAX_CLUSTER_ZOOM
 from incidents_api import severity
 
@@ -21,8 +21,6 @@ def create_incident(lng, lat, reported_severity='low', upvotes=0, title='Hazard'
         reported_severity=reported_severity,
         upvotes=upvotes,
         status='open',
-        latitude=lat,
-        longitude=lng,
         location=Point(lng, lat, srid=4326)
     )
 
@@ -37,7 +35,7 @@ class SeverityRulesTests(SimpleTestCase):
         self.assertEqual(severity.severity_from_upvotes(9), 'high')
         self.assertEqual(severity.severity_from_upvotes(10), 'critical')
 
-    def test_upvotes_map_to_threshold_levels(self):
+    def test_effective_severity_never_below_reported(self):
         self.assertEqual(severity.effective_severity('high', 0), 'high')
         self.assertEqual(severity.effective_severity('low', 10), 'critical')
 
@@ -184,3 +182,46 @@ class IncidentSpatialAPITests(APITestCase):
         payload = {"lat": 195.0, "lng": -6.2603}
         response = self.client.post(self.alert_url, payload, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_alert_respects_category_filter(self):
+        # The only nearby incident is Flooding, so a Road Hazard search finds nothing
+        payload = {"lat": 53.3498, "lng": -6.2603, "radius_km": 1.0, "category": "Road Hazard"}
+        response = self.client.post(self.alert_url, payload, format='json')
+        self.assertEqual(response.data['total_alerts'], 0)
+
+    def test_alert_reports_containing_risk_zone(self):
+        # ST_Contains: a search point inside a zone returns that zone's name
+        zone = Polygon.from_bbox((-6.3, 53.3, -6.2, 53.4))
+        MunicipalBoundary.objects.create(name='Test Storm Zone', mpoly=MultiPolygon(zone, srid=4326))
+
+        payload = {"lat": 53.3498, "lng": -6.2603, "radius_km": 1.0}
+        response = self.client.post(self.alert_url, payload, format='json')
+        self.assertEqual(response.data['risk_zones'], ['Test Storm Zone'])
+
+    def test_radius_excludes_incidents_outside_it(self):
+        # About 3.3 km east of the search point: outside a 2 km radius, inside a 5 km one
+        create_incident(-6.21, 53.3498, title='Further Away')
+        small = self.client.post(self.alert_url, {"lat": 53.3498, "lng": -6.2603, "radius_km": 2.0}, format='json')
+        large = self.client.post(self.alert_url, {"lat": 53.3498, "lng": -6.2603, "radius_km": 5.0}, format='json')
+        self.assertEqual(small.data['total_alerts'], 1)
+        self.assertEqual(large.data['total_alerts'], 2)
+        # Nearest first
+        self.assertEqual(large.data['incidents'][0]['title'], 'Flooded Road')
+
+class IncidentListAPITests(APITestCase):
+    def test_list_is_paginated_newest_first(self):
+        for i in range(25):
+            create_incident(-6.26, 53.35, title=f'Hazard {i}')
+        response = self.client.get(reverse('incidents_api:list_incidents'))
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 25)
+        self.assertEqual(len(response.data['results']), 20)  # PAGE_SIZE
+        self.assertIsNotNone(response.data['next'])
+        self.assertEqual(response.data['results'][0]['title'], 'Hazard 24')
+
+    def test_coordinates_come_from_location_point(self):
+        create_incident(-6.26, 53.35)
+        result = self.client.get(reverse('incidents_api:list_incidents')).data['results'][0]
+        self.assertAlmostEqual(result['latitude'], 53.35)
+        self.assertAlmostEqual(result['longitude'], -6.26)

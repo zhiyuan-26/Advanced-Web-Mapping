@@ -143,10 +143,15 @@ CORS_ALLOW_CREDENTIALS = True
 
 # API Documentation
 SPECTACULAR_SETTINGS = {
-    'TITLE': 'Cities API',
-    'DESCRIPTION': 'RESTful API for city data with spatial capabilities',
+    'TITLE': 'Community Hazard API',
+    'DESCRIPTION': 'Crowdsourced hazard reports across Ireland: PostGIS clustering, '
+                   'proximity alerts, risk zones and community severity escalation.',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    # severity and reported_severity share one set of choices: give it a single name
+    'ENUM_NAME_OVERRIDES': {
+        'SeverityEnum': 'incidents_api.models.Incident.SEVERITY_CHOICES',
+    },
 }
 
 ROOT_URLCONF = 'disaster_map.urls'

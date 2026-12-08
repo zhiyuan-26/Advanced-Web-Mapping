@@ -1,25 +1,15 @@
-# Existing requirements from Week 1 & 2
+# Django + PostGIS
 Django>=4.2.0
-psycopg[binary]>=3.1
-django-environ>=0.11
-shapely>=2.0
-geojson>=3.0
-Pillow>=10.0.0
+psycopg[binary]>=3.1  # PostgreSQL driver
+Pillow>=10.0.0        # required by Incident.image (ImageField)
 
-# New API-specific requirements
+# REST API
 djangorestframework>=3.14.0
-djangorestframework-gis>=1.0.0
+djangorestframework-gis>=1.0.0  # GeoJSON serializers for the risk zones
 django-filter>=23.0
 django-cors-headers>=4.3.0
-drf-spectacular>=0.26.0  # API documentation
-django-extensions>=3.2.0
-requests>=2.31.0  # For testing external API calls
+drf-spectacular>=0.26.0         # OpenAPI schema and Swagger UI at /api/docs/
 
 # Production serving
-gunicorn>=23.0.0  # WSGI server, replaces runserver
-whitenoise[brotli]>=6.6.0  # Serves static files from gunicorn
-
-# Testing and development
-pytest>=7.4.0
-pytest-django>=4.5.0
-factory-boy>=3.3.0
+gunicorn>=23.0.0            # WSGI server
+whitenoise[brotli]>=6.6.0   # serves static files from gunicorn

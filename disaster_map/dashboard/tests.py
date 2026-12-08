@@ -38,4 +38,5 @@ class PWATests(TestCase):
     def test_dashboard_links_manifest_and_registers_worker(self):
         content = self.client.get('/').content.decode()
         self.assertIn('rel="manifest"', content)
-        self.assertIn('js/pwa.js', content)
+        # With DEBUG=False the file name carries a content hash (js/pwa.<hash>.js)
+        self.assertRegex(content, r'js/pwa(\.[0-9a-f]+)?\.js')

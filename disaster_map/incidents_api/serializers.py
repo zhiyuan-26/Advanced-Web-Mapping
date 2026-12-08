@@ -1,6 +1,7 @@
 from rest_framework import serializers
+from rest_framework_gis.serializers import GeoFeatureModelSerializer
 from django.contrib.gis.geos import Point, Polygon
-from .models import Incident
+from .models import Incident, MunicipalBoundary
 
 class IncidentListSerializer(serializers.ModelSerializer):
     """Serializer for incident list and detail endpoints."""
@@ -20,11 +21,12 @@ class IncidentListSerializer(serializers.ModelSerializer):
             'longitude', 'distance_km', 'created_at'
         ]
 
-    def get_next_escalation(self, obj):
+    def get_next_escalation(self, obj) -> dict | None:
         """Next severity upvotes can raise this incident to, and the votes still needed."""
         return obj.next_escalation()
 
-    def get_distance_km(self, obj):
+    def get_distance_km(self, obj) -> float:
+        """Distance from the search point, set by the alerts endpoint's Distance annotation."""
         if hasattr(obj, 'distance') and obj.distance:
             return round(obj.distance.km, 2)
         return 0.0
@@ -61,9 +63,9 @@ class IncidentCreateSerializer(serializers.ModelSerializer):
         return value
 
     def create(self, validated_data):
-        """Create incident with Point geometry from lat/lng"""
+        """Create incident with Point geometry from lat/lng (they are not model columns)"""
         validated_data['location'] = Point(
-            validated_data['longitude'], validated_data['latitude'], srid=4326
+            validated_data.pop('longitude'), validated_data.pop('latitude'), srid=4326
         )
         return super().create(validated_data)
 
@@ -104,3 +106,11 @@ class ClusterQuerySerializer(serializers.Serializer):
         bbox = Polygon.from_bbox((min_lng, min_lat, max_lng, max_lat))
         bbox.srid = 4326
         return bbox
+
+class BoundarySerializer(GeoFeatureModelSerializer):
+    """Hazard risk zones as a GeoJSON FeatureCollection (geometry from the mpoly field)."""
+
+    class Meta:
+        model = MunicipalBoundary
+        geo_field = 'mpoly'
+        fields = ['id', 'name']

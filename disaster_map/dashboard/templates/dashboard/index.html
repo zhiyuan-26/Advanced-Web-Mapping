@@ -28,6 +28,11 @@
                     + Report New Hazard
                 </button>
 
+                <!-- Location-aware search around the device's GPS position -->
+                <button id="useLocationBtn" class="btn btn-outline-primary w-100 mb-3 fw-bold">
+                    📍 Check My Location
+                </button>
+
                 <!-- Layer Controls -->
                 <div class="filter-section">
                     <h6>🗺️ Map Layers</h6>
@@ -163,9 +168,15 @@
                 <div class="modal-body">
                     <div class="mb-3">
                         <label for="hazardTitle" class="form-label font-weight-bold">
-                            Title / Description
+                            Title
                         </label>
-                        <input type="text" class="form-control" id="hazardTitle" required placeholder="e.g. Flooded Roadway">
+                        <input type="text" class="form-control" id="hazardTitle" required maxlength="120" placeholder="e.g. Flooded Roadway">
+                    </div>
+                    <div class="mb-3">
+                        <label for="hazardDescription" class="form-label font-weight-bold">
+                            Description <span class="text-muted fw-normal">(optional)</span>
+                        </label>
+                        <textarea class="form-control" id="hazardDescription" rows="2" placeholder="e.g. Water across both lanes near the bridge"></textarea>
                     </div>
                     <div class="mb-3">
                         <label for="hazardCategory" class="form-label font-weight-bold">
